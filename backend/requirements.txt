@@ -2,5 +2,7 @@ fastapi
 uvicorn[standard]
 sqlalchemy
 asyncpg
+aiosqlite
 python-dotenv
 pydantic
+google-generativeai

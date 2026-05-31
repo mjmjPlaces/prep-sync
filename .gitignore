@@ -81,6 +81,12 @@ pip-delete-this-directory.txt
 Thumbs.db
 Desktop.ini
 
+# Pipeline outputs
+processed_data/
+
+# Local SQLite (DATABASE_URL 미설정 시)
+data/
+
 # Logs & misc
 *.log
 *.pem
