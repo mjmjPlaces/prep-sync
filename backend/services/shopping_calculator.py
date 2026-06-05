@@ -340,7 +340,9 @@ def _fetch_ingredients_for_recipe_ids(
         cursor = conn.cursor()
         cursor.execute(query, recipe_ids)
         by_recipe: dict[int, list[dict[str, Any]]] = defaultdict(list)
+        row_count = 0
         for row in cursor.fetchall():
+            row_count += 1
             amount = row["amount"]
             std = (row["standard_name"] or row["name"] or "").strip()
             by_recipe[int(row["recipe_id"])].append(
@@ -355,6 +357,11 @@ def _fetch_ingredients_for_recipe_ids(
                     "unit": row["unit"],
                 }
             )
+        # 디버그 로그
+        if row_count == 0:
+            print(f"⚠️  _fetch_ingredients_for_recipe_ids: No ingredients found for recipe_ids={recipe_ids[:5]}...")
+        else:
+            print(f"✓ _fetch_ingredients_for_recipe_ids: Found {row_count} ingredients for {len(by_recipe)} recipes")
         return dict(by_recipe)
     finally:
         conn.close()
@@ -759,6 +766,7 @@ def generate_shopping_list(recipes: list[dict[str, Any]]) -> dict[str, Any]:
     우선 사용한다. ``canonical_unit`` 기준으로 단위 수렴 후 ``ingredient_id``당 1라인 집계.
     """
     if not recipes:
+        print("⚠️  generate_shopping_list: No recipes provided")
         return {
             "items_to_buy": [],
             "pantry_items": [],
@@ -767,14 +775,21 @@ def generate_shopping_list(recipes: list[dict[str, Any]]) -> dict[str, Any]:
         }
 
     recipe_ids = [int(r["id"]) for r in recipes if r.get("id") is not None]
+    print(f"📋 generate_shopping_list: Processing {len(recipes)} recipes, {len(recipe_ids)} with IDs")
+    
     db_by_recipe = _fetch_ingredients_for_recipe_ids(recipe_ids)
 
     aggregated, aggregated_meta, pantry_items, optional_pantry = (
         _process_ingredients_into_buckets(recipes, db_by_recipe)
     )
+    
+    print(f"📦 Aggregated {len(aggregated)} unique ingredients")
+    
     items_to_buy, estimated_total_budget = _build_items_to_buy(
         aggregated, aggregated_meta
     )
+
+    print(f"💰 Total budget: {estimated_total_budget}원, {len(items_to_buy)} items to buy")
 
     return {
         "items_to_buy": items_to_buy,

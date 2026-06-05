@@ -103,9 +103,16 @@ def _cart_for_recipe_ids(recipe_ids: list[int]) -> dict[str, Any]:
     key = tuple(sorted(recipe_ids))
     if key in _cart_cache:
         return _cart_cache[key]
+    
+    print(f"🛒 _cart_for_recipe_ids: Computing cart for {len(recipe_ids)} recipes")
     stubs = [{"id": rid, "title": "", "ingredients": []} for rid in recipe_ids]
     cart = generate_shopping_list(stubs)
     _cart_cache[key] = cart
+    
+    budget = cart.get("estimated_total_budget", 0)
+    items_count = len(cart.get("items_to_buy", []))
+    print(f"💵 Cart computed: {budget}원, {items_count} items")
+    
     return cart
 
 
@@ -293,24 +300,37 @@ class BudgetMealPlanner:
         cursor.execute(
             """
             SELECT r.id, r.title, r.post_id,
-                   r.meal_time, r.is_spicy, r.prep_time_mins,
-                   GROUP_CONCAT(DISTINCT ri.ingredient_id) AS ing_ids
+                   r.meal_time, r.is_spicy, r.prep_time_mins
             FROM recipes r
-            LEFT JOIN recipe_ingredients ri ON ri.recipe_id = r.id
-            WHERE ri.ingredient_id IS NOT NULL AND trim(ri.ingredient_id) != ''
-            GROUP BY r.id
-            HAVING COUNT(ri.id) > 0
+            WHERE EXISTS (
+                SELECT 1 FROM recipe_ingredients ri
+                WHERE ri.recipe_id = r.id
+                  AND ri.ingredient_id IS NOT NULL
+                  AND trim(ri.ingredient_id) != ''
+            )
             ORDER BY r.id;
             """
         )
         recipes: list[dict[str, Any]] = []
         for row in cursor.fetchall():
-            raw_ids = row[6] or ""
-            ing_list = [x.strip() for x in raw_ids.split(",") if x.strip()]
             title = row[1] or ""
+            recipe_id = int(row[0])
+            
+            # 각 레시피의 ingredient_id 목록 조회
+            cursor.execute(
+                """
+                SELECT DISTINCT ingredient_id
+                FROM recipe_ingredients
+                WHERE recipe_id = ? AND ingredient_id IS NOT NULL AND trim(ingredient_id) != ''
+                ORDER BY sort_order
+                """,
+                (recipe_id,)
+            )
+            ing_list = [r[0].strip() for r in cursor.fetchall() if r[0] and r[0].strip()]
+            
             recipes.append(
                 {
-                    "id": int(row[0]),
+                    "id": recipe_id,
                     "title": title,
                     "post_id": row[2],
                     "meal_time": row[3],
@@ -648,8 +668,10 @@ class BudgetMealPlanner:
 
         # 선택된 레시피들의 식재료 상세 정보 추가
         if selected_ids:
+            print(f"🔍 Fetching ingredient details for {len(selected_ids)} selected recipes")
             conn = sqlite3.connect(DB_PATH)
             cursor = conn.cursor()
+            total_ingredients = 0
             for recipe in selected_recipes_with_slots:
                 cursor.execute(
                     """
@@ -669,7 +691,11 @@ class BudgetMealPlanner:
                         "unit": row[3] or None,
                     })
                 recipe["ingredients"] = ingredients_detail
+                total_ingredients += len(ingredients_detail)
             conn.close()
+            print(f"✓ Added {total_ingredients} total ingredients to {len(selected_recipes_with_slots)} recipes")
+        else:
+            print("⚠️  No recipes selected, skipping ingredient detail fetch")
 
         return {
             "selected_recipe_count": len(selected_ids),
